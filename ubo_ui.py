@@ -64,8 +64,8 @@ TOOLS = [
          "Analizo të dhënat me metodën MaxDiff për rezultate të thelluara.",
          "MaxDiff_Analysis", "veglat/MaxDiff_Analysis.py", "icons/analyse.svg", "CSV"),
     Tool("Analiza", "Grupimi i pyetjeve të hapura",
-         "Grupo përgjigjet e pyetjeve të hapura sipas kategorive.",
-         "Grupimi_i_pyetjeve_të_hapura", "veglat/Grupimi_i_pyetjeve_të_hapura.py", "icons/grouping.svg", "XLSX", "AI"),
+         "Grupo përgjigjet e pyetjeve të hapura sipas kategorive, në platformën UBO Research (Kodo një skedar).",
+         "Grupimi_i_pyetjeve_të_hapura", "veglat/Grupimi_i_pyetjeve_të_hapura.py", "icons/grouping.svg", "XLSX · CSV · SAV", "AI"),
 ]
 
 # Logo si skedar (brenda HTML-së, 58 KB, e vononte faqen me ~2.5 s), në PNG (720x360, e krijuar nga SVG-ja):
