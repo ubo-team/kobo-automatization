@@ -70,13 +70,16 @@ TEXT = {
     "gate_on": {"sq": "Vendndodhja është e ndezur", "en": "Location is on", "sr": "Lokacija je uključena"},
     "gate_msg": {"sq": "Vendndodhja është e fikur ose nuk lejohet për këtë formular. Ndizeni dhe lejojeni (në shfletues: ikona e drynit pranë "
                        "adresës; në KoboCollect: cilësimi i vendndodhjes së telefonit), pastaj hiqeni dhe shënojeni sërish dhe dërgojeni. Formulari nuk "
-                       "mund të dërgohet pa të. Nëse vendndodhja është tashmë e ndezur, dilni jashtë ose afër dritares dhe shënojeni sërish.",
+                       "mund të dërgohet pa të. Nëse vendndodhja është tashmë e ndezur, dilni jashtë ose afër dritares dhe shënojeni sërish. Dy minuta pas "
+                       "shënimit të parë formulari mund të dërgohet pa vendndodhje, dhe shënohet si i dërguar pa të.",
                  "en": "Location is turned off or not allowed for this form. Turn it on and allow it (in the browser: the lock icon next to the "
                        "address; in KoboCollect: the phone's location setting), then untick and tick again and send. The form cannot be sent without "
-                       "it. If location is already on, step outside or near a window and tick again.",
+                       "it. If location is already on, step outside or near a window and tick again. Two minutes after the first tick the form can be sent "
+                       "without a location, and it is marked as sent without one.",
                  "sr": "Lokacija je isključena ili nije dozvoljena za ovaj upitnik. Uključite je i dozvolite (u pregledaču: ikona katanca pored "
                        "adrese; u KoboCollect-u: podešavanje lokacije telefona), zatim poništite i ponovo označite i pošaljite. Upitnik se ne može "
-                       "poslati bez nje. Ako je lokacija već uključena, izađite napolje ili priđite prozoru i ponovo označite."},
+                       "poslati bez nje. Ako je lokacija već uključena, izađite napolje ili priđite prozoru i ponovo označite. Dva minuta posle prvog "
+                       "označavanja upitnik se može poslati bez lokacije, i beleži se kao poslat bez nje."},
     "yes": {"sq": "Po", "en": "Yes", "sr": "Da"}, "no": {"sq": "Jo", "en": "No", "sr": "Ne"},
     "white": {"sq": "E bardhë", "en": "White", "sr": "Bela"}, "dark": {"sq": "E zezë ose e errët", "en": "Black or dark", "sr": "Crna ili tamna"},
     "brown": {"sq": "Kafe ose dru", "en": "Brown or wood", "sr": "Braon ili drvo"}, "grey": {"sq": "Gri ose metal", "en": "Grey or metal", "sr": "Siva ili metal"},
@@ -85,7 +88,8 @@ TEXT = {
 }
 YESNO = "ubo_yes_no"
 GATE_LIST = "ubo_loc_on"
-OPEN_WAIT_S = 120      # the first-page box lets a phone with location ON but no reading yet go on after this long (the last box still holds)
+OPEN_WAIT_S = 120
+GATE_WAIT_EXPR = "(${gps_gate_t} != '' and decimal-date-time(now()) - decimal-date-time(${gps_gate_t}) > %d div 86400)" % 120      # the first-page box lets a phone with location ON but no reading yet go on after this long (the last box still holds)
 POINTS = ("gps_consent", "gps_mid", "gps_last")      # with the opened point and the one taken at the tick: what the location gate reads
 META_TYPES = {"start", "end", "today", "deviceid", "username", "start-geopoint", "background-geopoint", "audit", "note", "calculate", "hidden",
               "background-audio"}
@@ -232,8 +236,11 @@ def _gate(survey, choices, lang_codes, qs):
     have = [start] + [p for p in POINTS if p in names]
     survey = survey + [
         {"type": "background-geopoint", "name": "gps_gate_pt", "trigger": "${gps_gate}"},
+        # two minutes after the FIRST tick the form can be sent without a position (location on, no reading); the platform flags it
+        {"type": "calculate", "name": "gps_gate_t", "calculation": "coalesce(${gps_gate_t}, now())", "trigger": "${gps_gate}"},
         {"type": "select_multiple %s" % GATE_LIST, "name": "gps_gate", "label": _text("gate", lang_codes), "required": "true",
-         "constraint": " or ".join("${%s} != ''" % p for p in have + ["gps_gate_pt"]), "constraint_message": _text("gate_msg", lang_codes)}]
+         "constraint": " or ".join(["${%s} != ''" % p for p in have + ["gps_gate_pt"]] + [GATE_WAIT_EXPR]),
+         "constraint_message": _text("gate_msg", lang_codes)}]
     if GATE_LIST not in {c.get("list_name") for c in choices}:
         choices = choices + [{"list_name": GATE_LIST, "name": "on", "label": _text("gate_on", lang_codes)}]
     if "gps_open" not in names:                     # owner, 13 Dec 2026: "at the start when it opens ... say that ... gps has to be turned on"

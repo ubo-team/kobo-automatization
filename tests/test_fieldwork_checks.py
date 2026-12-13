@@ -137,7 +137,10 @@ def test_the_location_gate_blocks_only_when_no_point_the_form_took_holds_a_posit
     by = {r["name"]: r for r in s}
     gate = by["gps_gate"]
     assert s[-1]["name"] == "gps_gate" and gate["type"] == "select_multiple ubo_loc_on" and gate["required"] == "true"
-    assert gate["constraint"] == "${gps_start} != '' or ${gps_consent} != '' or ${gps_mid} != '' or ${gps_last} != '' or ${gps_gate_pt} != ''"
+    assert gate["constraint"] == ("${gps_start} != '' or ${gps_consent} != '' or ${gps_mid} != '' or ${gps_last} != '' or ${gps_gate_pt} != '' or "
+                                  "(${gps_gate_t} != '' and decimal-date-time(now()) - decimal-date-time(${gps_gate_t}) > 120 div 86400)")
+    assert by["gps_gate_t"] == {"type": "calculate", "name": "gps_gate_t", "calculation": "coalesce(${gps_gate_t}, now())", "trigger": "${gps_gate}"}
+    assert "Two minutes after the first tick" in gate["constraint_message"][1]
     assert by["gps_gate_pt"] == {"type": "background-geopoint", "name": "gps_gate_pt", "trigger": "${gps_gate}"}
     assert gate["constraint_message"][0].startswith("Vendndodhja është e fikur") and "step outside" in gate["constraint_message"][1]
     assert [x["name"] for x in c if x["list_name"] == "ubo_loc_on"] == ["on"]
