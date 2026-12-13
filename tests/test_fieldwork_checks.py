@@ -151,3 +151,17 @@ def test_the_location_gate_has_its_own_switch_and_needs_the_opened_point():
     assert not {"gps_gate", "gps_gate_pt", "ubo_loc_warn"} & set(names(s))
     s, _, _ = FC.add(*form(), lang_codes=("sq", "en"), opts={"start_point": False, "bg_points": False}, skip=SKIP)
     assert "gps_gate" not in names(s), "no point the form takes by itself at the start: nothing to read"
+
+
+def test_the_form_opens_with_the_location_box():
+    """Owner, 13 Dec 2026: "Can the form actually at the start when it opens on the browser say that in order to fill location/gps has to be
+    turned on if it's off"."""
+    s, _, _ = FC.add(*form(), lang_codes=("sq", "en"), skip=SKIP)
+    order = names(s)
+    box = s[order.index("gps_open")]
+    assert order.index("gps_open_pt") < order.index("gps_open") < order.index("GPS")
+    assert box["constraint"] == ("${gps_start} != '' or ${gps_open_pt} != '' or "
+                                 "decimal-date-time(now()) - decimal-date-time(${start}) > 120 div 86400")
+    assert box["label"][0].startswith("Për të plotësuar") and "two minutes" in box["constraint_message"][1]
+    s, _, _ = FC.add(*form(), lang_codes=("sq", "en"), opts={"location_gate": False}, skip=SKIP)
+    assert "gps_open" not in names(s)

@@ -55,6 +55,18 @@ TEXT = {
                        "se ne može poslati bez nje. Slab signal nije problem."},
     "gate": {"sq": "Kontrolli i vendndodhjes: shënojeni për të përfunduar.", "en": "Location check: tick to finish.",
              "sr": "Provera lokacije: označite da završite."},
+    "open": {"sq": "Për të plotësuar këtë formular, vendndodhja duhet të jetë e ndezur dhe e lejuar për të. Shënojeni kur të jetë e ndezur.",
+             "en": "To fill in this form, location must be turned on and allowed for it. Tick when it is on.",
+             "sr": "Da biste popunili ovaj upitnik, lokacija mora biti uključena i dozvoljena za njega. Označite kada je uključena."},
+    "open_msg": {"sq": "Vendndodhja është e fikur ose nuk lejohet për këtë formular. Ndizeni dhe lejojeni (në shfletues: ikona e drynit pranë "
+                       "adresës; në KoboCollect: cilësimi i vendndodhjes së telefonit), pastaj hiqeni dhe shënojeni sërish. Nëse është tashmë e "
+                       "ndezur, prisni pak sekonda ose dilni jashtë; pas dy minutash formulari ju lejon të vazhdoni.",
+                 "en": "Location is turned off or not allowed for this form. Turn it on and allow it (in the browser: the lock icon next to the "
+                       "address; in KoboCollect: the phone's location setting), then untick and tick again. If it is already on, wait a few seconds "
+                       "or step outside; after two minutes the form lets you go on.",
+                 "sr": "Lokacija je isključena ili nije dozvoljena za ovaj upitnik. Uključite je i dozvolite (u pregledaču: ikona katanca pored "
+                       "adrese; u KoboCollect-u: podešavanje lokacije telefona), zatim poništite i ponovo označite. Ako je već uključena, sačekajte "
+                       "nekoliko sekundi ili izađite napolje; posle dva minuta upitnik vam dozvoljava da nastavite."},
     "gate_on": {"sq": "Vendndodhja është e ndezur", "en": "Location is on", "sr": "Lokacija je uključena"},
     "gate_msg": {"sq": "Vendndodhja është e fikur ose nuk lejohet për këtë formular. Ndizeni dhe lejojeni (në shfletues: ikona e drynit pranë "
                        "adresës; në KoboCollect: cilësimi i vendndodhjes së telefonit), pastaj hiqeni dhe shënojeni sërish dhe dërgojeni. Formulari nuk "
@@ -73,6 +85,7 @@ TEXT = {
 }
 YESNO = "ubo_yes_no"
 GATE_LIST = "ubo_loc_on"
+OPEN_WAIT_S = 120      # the first-page box lets a phone with location ON but no reading yet go on after this long (the last box still holds)
 POINTS = ("gps_consent", "gps_mid", "gps_last")      # with the opened point and the one taken at the tick: what the location gate reads
 META_TYPES = {"start", "end", "today", "deviceid", "username", "start-geopoint", "background-geopoint", "audit", "note", "calculate", "hidden",
               "background-audio"}
@@ -223,6 +236,15 @@ def _gate(survey, choices, lang_codes, qs):
          "constraint": " or ".join("${%s} != ''" % p for p in have + ["gps_gate_pt"]), "constraint_message": _text("gate_msg", lang_codes)}]
     if GATE_LIST not in {c.get("list_name") for c in choices}:
         choices = choices + [{"list_name": GATE_LIST, "name": "on", "label": _text("gate_on", lang_codes)}]
+    if "gps_open" not in names:                     # owner, 13 Dec 2026: "at the start when it opens ... say that ... gps has to be turned on"
+        meta = META_TYPES - {"note"}
+        at = next((i for i, r in enumerate(survey) if _base(r.get("type")) not in meta), len(survey))
+        opened = next((str(r.get("name")) for r in survey if _base(r.get("type")) == "start" and r.get("name")), None)
+        wait = ["decimal-date-time(now()) - decimal-date-time(${%s}) > %d div 86400" % (opened, OPEN_WAIT_S)] if opened else []
+        survey[at:at] = [{"type": "background-geopoint", "name": "gps_open_pt", "trigger": "${gps_open}"},
+                         {"type": "select_multiple %s" % GATE_LIST, "name": "gps_open", "label": _text("open", lang_codes), "required": "true",
+                          "constraint": " or ".join(["${%s} != ''" % start, "${gps_open_pt} != ''"] + wait),
+                          "constraint_message": _text("open_msg", lang_codes)}]
     if qs and "ubo_loc_warn" not in names:          # a live warning after the first question: gone as soon as one point arrives; never blocks
         at = next(i for i, r in enumerate(survey) if str(r.get("name") or "") == qs[0]) + 1
         early = [start] + (["gps_consent"] if "gps_consent" in names else [])
