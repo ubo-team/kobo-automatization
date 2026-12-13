@@ -68,6 +68,10 @@ TEXT = {
                        "adrese; u KoboCollect-u: podešavanje lokacije telefona), zatim poništite i ponovo označite. Ako je već uključena, sačekajte "
                        "nekoliko sekundi ili izađite napolje; posle dva minuta upitnik vam dozvoljava da nastavite."},
     "gate_on": {"sq": "Vendndodhja është e ndezur", "en": "Location is on", "sr": "Lokacija je uključena"},
+    "looking": {"sq": "Po kërkohet vendndodhja. Kjo zgjat disa sekonda; nëse telefoni pyet, prekni Lejo.",
+                "en": "Looking for the location. This takes a few seconds; if the phone asks, tap Allow.",
+                "sr": "Traži se lokacija. Ovo traje nekoliko sekundi; ako telefon pita, dodirnite Dozvoli."},
+    "found": {"sq": "Vendndodhja u gjet. Mund të vazhdoni.", "en": "Location found. You can go on.", "sr": "Lokacija je pronađena. Možete nastaviti."},
     "gate_msg": {"sq": "Vendndodhja është e fikur ose nuk lejohet për këtë formular. Ndizeni dhe lejojeni (në shfletues: ikona e drynit pranë "
                        "adresës; në KoboCollect: cilësimi i vendndodhjes së telefonit), pastaj hiqeni dhe shënojeni sërish dhe dërgojeni. Formulari nuk "
                        "mund të dërgohet pa të. Nëse vendndodhja është tashmë e ndezur, dilni jashtë ose afër dritares dhe shënojeni sërish. Dy minuta pas "
@@ -122,13 +126,16 @@ def _questions(survey, skip=()):
     return out
 
 
+OWN_GROUPS = ("ubo_loc_open", "ubo_loc_end")
+
+
 def _sections(survey):
     """{top-level group name: its question names outside any repeat}, in form order."""
     stack, out = [], {}
     for r in survey:
         t, name = _base(r.get("type")), str(r.get("name") or "")
         if t in ("begin_group", "begin_repeat", "begin"):
-            stack.append((name, t == "begin_repeat"))
+            stack.append((name, t == "begin_repeat" or name in OWN_GROUPS))   # the location boxes' own screens are not sections
             continue
         if t in ("end_group", "end_repeat", "end"):
             if stack:
@@ -234,13 +241,16 @@ def _gate(survey, choices, lang_codes, qs):
     if not start:
         return survey, choices
     have = [start] + [p for p in POINTS if p in names]
+    dev = next((str(r.get("name")) for r in survey if _base(r.get("type")) == "deviceid" and r.get("name")), None)
+    if not dev:                                     # the gate tells KoboCollect from a web form by the device id
+        dev = "deviceid" if "deviceid" not in names else "ubo_deviceid"
+        at = len([r for r in survey if _base(r.get("type")) in ("start", "end", "start-geopoint")])
+        survey = survey[:at] + [{"type": "deviceid", "name": dev}] + survey[at:]
     survey = survey + [
         {"type": "background-geopoint", "name": "gps_gate_pt", "trigger": "${gps_gate}"},
         # two minutes after the FIRST tick the form can be sent without a position (location on, no reading); the platform flags it
         {"type": "calculate", "name": "gps_gate_t", "calculation": "coalesce(${gps_gate_t}, now())", "trigger": "${gps_gate}"},
-        {"type": "select_multiple %s" % GATE_LIST, "name": "gps_gate", "label": _text("gate", lang_codes), "required": "true",
-         "constraint": " or ".join(["${%s} != ''" % p for p in have + ["gps_gate_pt"]] + [GATE_WAIT_EXPR]),
-         "constraint_message": _text("gate_msg", lang_codes)}]
+    ] + _box("gps_gate", "gate", "gate_msg", ["${%s} != ''" % p for p in have + ["gps_gate_pt"]], [GATE_WAIT_EXPR], dev, lang_codes)
     if GATE_LIST not in {c.get("list_name") for c in choices}:
         choices = choices + [{"list_name": GATE_LIST, "name": "on", "label": _text("gate_on", lang_codes)}]
     if "gps_open" not in names:                     # owner, 13 Dec 2026: "at the start when it opens ... say that ... gps has to be turned on"
@@ -248,16 +258,35 @@ def _gate(survey, choices, lang_codes, qs):
         at = next((i for i, r in enumerate(survey) if _base(r.get("type")) not in meta), len(survey))
         opened = next((str(r.get("name")) for r in survey if _base(r.get("type")) == "start" and r.get("name")), None)
         wait = ["decimal-date-time(now()) - decimal-date-time(${%s}) > %d div 86400" % (opened, OPEN_WAIT_S)] if opened else []
-        survey[at:at] = [{"type": "background-geopoint", "name": "gps_open_pt", "trigger": "${gps_open}"},
-                         {"type": "select_multiple %s" % GATE_LIST, "name": "gps_open", "label": _text("open", lang_codes), "required": "true",
-                          "constraint": " or ".join(["${%s} != ''" % start, "${gps_open_pt} != ''"] + wait),
-                          "constraint_message": _text("open_msg", lang_codes)}]
+        survey[at:at] = [{"type": "background-geopoint", "name": "gps_open_pt", "trigger": "${gps_open}"}] + _box(
+            "gps_open", "open", "open_msg", ["${%s} != ''" % start, "${gps_open_pt} != ''"], wait, dev, lang_codes)
     if qs and "ubo_loc_warn" not in names:          # a live warning after the first question: gone as soon as one point arrives; never blocks
         at = next(i for i, r in enumerate(survey) if str(r.get("name") or "") == qs[0]) + 1
         early = [start] + (["gps_consent"] if "gps_consent" in names else [])
         survey.insert(at, {"type": "note", "name": "ubo_loc_warn", "label": _text("loc_warn", lang_codes),
                            "relevant": " and ".join("${%s} = ''" % p for p in early)})
     return survey, choices
+
+
+def _box(name, label, msg, points, wait, dev, lang_codes):
+    """A location tick box and its live status, as the platform (owner's real-phone test, 13 Dec 2026: "Even though location is on" / "But i can
+    proceed"). Enketo checks a box's constraint at the tick, before the location the tick asks for arrives, and not again until Next (its live
+    re-check is off in Kobo), so a constraint on the box showed "location is off" on a phone with location on. In a web form the block sits on a
+    note shown only while no point has arrived ("Looking for the location"), checked at Next or Send; "Location found" replaces it when one
+    arrives. KoboCollect checks only on swipe, so there the box keeps the check (its device id starts with "collect:"). One screen: a
+    `field-list` group; the points stay outside it, so their export names do not change."""
+    found = "(%s)" % " or ".join(points)
+    ok = " or ".join(points + wait)
+    collect = "starts-with(${%s}, 'collect:')" % dev
+    ticked = "${%s} != ''" % name
+    group = "ubo_loc_open" if name == "gps_open" else "ubo_loc_end"
+    return [{"type": "begin_group", "name": group, "appearance": "field-list"},
+            {"type": "select_multiple %s" % GATE_LIST, "name": name, "label": _text(label, lang_codes), "required": "true",
+             "constraint": "not(%s) or %s" % (collect, ok), "constraint_message": _text(msg, lang_codes)},
+            {"type": "note", "name": name + "_wait", "label": _text("looking", lang_codes), "calculation": "'…'",   # checked only with a value
+             "relevant": "%s and not%s" % (ticked, found), "constraint": "%s or %s" % (collect, ok), "constraint_message": _text(msg, lang_codes)},
+            {"type": "note", "name": name + "_ok", "label": _text("found", lang_codes), "relevant": "%s and %s" % (ticked, found)},
+            {"type": "end_group", "name": group}]
 
 
 def _pages(survey):
