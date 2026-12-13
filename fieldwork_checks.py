@@ -1,0 +1,204 @@
+"""Hidden rows that let the UBO platform's fieldwork checks tell where, when and how each face-to-face interview was filled in. Added
+automatically to every face-to-face form "Gjenero formularin XLS" makes; each one can be switched off on the page.
+
+The same rows, with the same names, as the platform's Form > Build (ubo-research: ubo_qi/formbuild/fieldwork_checks.py and stamps.py), so the
+platform's checks read a form from either tool the same way. Owner, 13 Dec 2026: "with the form builder tool kobo-automatization, can we like add all
+the things we need to add to each form automatically?"; "i want gps in three or four places, not just one (all in background) apart from the one they
+input manually so we can compare".
+
+Rows (none of them is a question the interviewer answers, except the building fact):
+  * start_point   `gps_start` (start-geopoint): where the form was opened.
+  * device_id     `deviceid`: the phone or browser the form was sent from.
+  * bg_points     `gps_consent`, `gps_mid`, `gps_last` (background-geopoint with a trigger): the phone's position, taken by itself when the first
+                  question, the question half way and the last question are answered. The GPS question the interviewer fills in stays as it was,
+                  so the platform compares the two ("Entered GPS far from the phone's own").
+  * stamps        hidden time stamps (calculate now() with a trigger): `t_core_start` on the first question (the first real answer, kept when the
+                  question is answered again), `t_core_end` on the last, and a start and end per section. The platform reads the real length,
+                  each section's time, waits, and whether two interviews were really answered at the same time.
+  * audit         Kobo's audit log with answer changes and locations. KoboCollect only: Kobo's web form (Enketo) keeps no audit log and
+                  ignores the row, so nothing changes there.
+  * observe       one of four facts about the building, picked at random once per interview (`once(random())`), that a back-check asks again.
+  * backcheck_pick `ubo_bc_pick`: one of the form's closed questions, picked at random once per interview and hidden, for the back-check to ask
+                  again; the interviewer cannot know which one.
+  * pages         one page per section (the form's style `pages`, each top-level section a `field-list` page), so a one-page form is no longer
+                  filled in any order.
+All of them work in Enketo (Android, iPhone or a computer's browser) and in KoboCollect, except the audit log (KoboCollect only). Pure: no I/O."""
+import re
+
+OPTIONS = ("start_point", "device_id", "bg_points", "stamps", "audit", "observe", "backcheck_pick", "pages")
+DEFAULTS = {k: True for k in OPTIONS}
+LABELS = {   # what the page shows next to each switch (Albanian, like the rest of the tool)
+    "start_point": "Vendndodhja ku hapet formulari (pa pyetje)",
+    "device_id": "ID e pajisjes",
+    "bg_points": "GPS në sfond 3 herë gjatë intervistës (te pyetja e parë, në mes dhe në fund); GPS-i që shënon anketuesi mbetet, për krahasim",
+    "stamps": "Shenja kohe të fshehura për çdo seksion (fillimi i vërtetë, koha e çdo seksioni, pritjet)",
+    "audit": "Regjistri i auditimit me ndryshimet dhe vendndodhjet (vetëm KoboCollect; Enketo e injoron)",
+    "observe": "Një pyetje e rastësishme për ndërtesën (ngjyra e derës, katet…) që e pyet sërish kontrolli",
+    "backcheck_pick": "Një pyetje e fshehur e zgjedhur rastësisht që e pyet sërish kontrolli",
+    "pages": "Një faqe për çdo seksion",
+}
+OBS_LIST = "ubo_door_colour"
+TEXT = {
+    "obs_1": {"sq": "Sa kate ka ndërtesa?", "en": "How many floors does the building have?", "sr": "Koliko spratova ima zgrada?"},
+    "obs_2": {"sq": "Çfarë ngjyre ka dera kryesore ose porta?", "en": "What colour is the main door or gate?",
+              "sr": "Koje je boje glavna vrata ili kapija?"},
+    "obs_3": {"sq": "Sa familje jetojnë në këtë hyrje?", "en": "How many households live at this entrance?",
+              "sr": "Koliko domaćinstava živi u ovom ulazu?"},
+    "obs_4": {"sq": "A ka mur ose gardh përpara?", "en": "Is there a wall or fence at the front?", "sr": "Da li ispred postoji zid ili ograda?"},
+    "yes": {"sq": "Po", "en": "Yes", "sr": "Da"}, "no": {"sq": "Jo", "en": "No", "sr": "Ne"},
+    "white": {"sq": "E bardhë", "en": "White", "sr": "Bela"}, "dark": {"sq": "E zezë ose e errët", "en": "Black or dark", "sr": "Crna ili tamna"},
+    "brown": {"sq": "Kafe ose dru", "en": "Brown or wood", "sr": "Braon ili drvo"}, "grey": {"sq": "Gri ose metal", "en": "Grey or metal", "sr": "Siva ili metal"},
+    "red": {"sq": "E kuqe", "en": "Red", "sr": "Crvena"}, "green": {"sq": "E gjelbër", "en": "Green", "sr": "Zelena"},
+    "blue": {"sq": "E kaltër", "en": "Blue", "sr": "Plava"}, "other": {"sq": "Tjetër", "en": "Other", "sr": "Drugo"},
+}
+YESNO = "ubo_yes_no"
+META_TYPES = {"start", "end", "today", "deviceid", "username", "start-geopoint", "background-geopoint", "audit", "note", "calculate", "hidden",
+              "background-audio"}
+CLOSED_RX = re.compile(r"^select_one\b")
+AUDIT_PARAMETERS = "location-priority=balanced location-min-interval=60 location-max-age=120 track-changes=true"
+
+
+def options(raw=None):
+    """The switches: every option on unless switched off (unknown keys are ignored)."""
+    out = dict(DEFAULTS)
+    out.update({k: bool(v) for k, v in (raw or {}).items() if k in DEFAULTS})
+    return out
+
+
+def _base(t):
+    return str(t or "").split(" ")[0]
+
+
+def _questions(survey, skip=()):
+    """The names of the questions outside any repeat, in form order (never a group, note, calculation or metadata row)."""
+    depth, out = 0, []
+    for r in survey:
+        t, name = _base(r.get("type")), str(r.get("name") or "")
+        if t in ("begin_repeat", "begin repeat"):
+            depth += 1
+        elif t in ("end_repeat", "end repeat"):
+            depth = max(0, depth - 1)
+        elif depth == 0 and name and name not in skip and t not in META_TYPES and t != "geopoint" and not t.startswith(("begin", "end_", "end ")):
+            out.append(name)
+    return out
+
+
+def _sections(survey):
+    """{top-level group name: its question names outside any repeat}, in form order."""
+    stack, out = [], {}
+    for r in survey:
+        t, name = _base(r.get("type")), str(r.get("name") or "")
+        if t in ("begin_group", "begin_repeat", "begin"):
+            stack.append((name, t == "begin_repeat"))
+            continue
+        if t in ("end_group", "end_repeat", "end"):
+            if stack:
+                stack.pop()
+            continue
+        if stack and not any(s[1] for s in stack) and name and t not in META_TYPES and t != "geopoint":
+            out.setdefault(stack[0][0], []).append(name)
+    return out
+
+
+def _stamp(name, trigger, keep_first):
+    return {"type": "calculate", "name": name, "calculation": "coalesce(${%s}, now())" % name if keep_first else "now()",
+            "trigger": "${%s}" % trigger}
+
+
+def _text(key, codes):
+    return [TEXT[key].get(c, TEXT[key]["sq"]) for c in codes]
+
+
+def add(survey, choices, settings, lang_codes=("sq",), opts=None, skip=()):
+    """The survey, choices and settings with the hidden rows added (new lists; the inputs are not changed). A row whose name the form already has is
+    never added again. `skip`: question names that are not interview questions (the interviewer, the closing contact questions). `lang_codes`: one
+    code per label column, in order."""
+    o = options(opts)
+    survey, choices, settings = [dict(r) for r in survey], [dict(c) for c in choices], [dict(s) for s in settings]
+    taken = {str(r.get("name") or "") for r in survey}
+    types = {_base(r.get("type")) for r in survey}
+    qs = _questions(survey, set(skip))
+    head = []
+    if o["start_point"] and "start-geopoint" not in types and "gps_start" not in taken:
+        head.append({"type": "start-geopoint", "name": "gps_start"})
+    if o["device_id"] and "deviceid" not in types and "deviceid" not in taken:
+        head.append({"type": "deviceid", "name": "deviceid"})
+    if o["audit"] and "audit" not in types:
+        head.append({"type": "audit", "name": "audit", "parameters": AUDIT_PARAMETERS})
+    if o["stamps"] and qs:
+        rows = [_stamp("t_core_start", qs[0], True), _stamp("t_core_end", qs[-1], False)]
+        used = {"t_core_start", "t_core_end"}
+        for g, names in _sections(survey).items():
+            names = [n for n in names if n in qs]
+            key = re.sub(r"[^\w]+", "_", g).strip("_")[:40] or "section"
+            a, b = "t_%s_start" % key, "t_%s_end" % key
+            if not names or key == "core" or a in used or b in used:
+                continue
+            used |= {a, b}
+            rows += [_stamp(a, names[0], True), _stamp(b, names[-1], False)]
+        head += [r for r in rows if r["name"] not in taken]
+    at = len([r for r in survey if _base(r.get("type")) in ("start", "end")])
+    survey[at:at] = head
+    tail = []
+    if o["bg_points"] and qs and "gps_consent" not in taken:
+        first, last = qs[0], qs[-1]
+        tail.append({"type": "background-geopoint", "name": "gps_consent", "trigger": "${%s}" % first})
+        if len(qs) >= 4 and "gps_mid" not in taken:      # as the platform: at least two questions between the first and the last
+            tail.append({"type": "background-geopoint", "name": "gps_mid", "trigger": "${%s}" % qs[(len(qs) - 1) // 2]})
+        if last != first and "gps_last" not in taken:
+            tail.append({"type": "background-geopoint", "name": "gps_last", "trigger": "${%s}" % last})
+    if o["backcheck_pick"] and "ubo_bc_pick" not in taken:
+        closed = [r["name"] for r in survey if CLOSED_RX.match(str(r.get("type") or "")) and r.get("name") in qs]
+        if len(closed) >= 2:
+            tail.append({"type": "calculate", "name": "ubo_bc_pick",
+                         "calculation": "once(selected-at('%s', int(random() * %d)))" % (" ".join(closed), len(closed))})
+    if o["observe"] and "ubo_pick" not in taken:
+        tail.append({"type": "calculate", "name": "ubo_pick", "calculation": "once(int(random() * 4) + 1)"})
+        tail.append({"type": "integer", "name": "ubo_obs_1", "label": _text("obs_1", lang_codes), "required": "true",
+                     "relevant": "${ubo_pick} = 1", "constraint": ". >= 1 and . <= 60"})
+        tail.append({"type": "select_one %s" % OBS_LIST, "name": "ubo_obs_2", "label": _text("obs_2", lang_codes), "required": "true",
+                     "relevant": "${ubo_pick} = 2"})
+        tail.append({"type": "integer", "name": "ubo_obs_3", "label": _text("obs_3", lang_codes), "required": "true",
+                     "relevant": "${ubo_pick} = 3", "constraint": ". >= 1 and . <= 200"})
+        tail.append({"type": "select_one %s" % YESNO, "name": "ubo_obs_4", "label": _text("obs_4", lang_codes), "required": "true",
+                     "relevant": "${ubo_pick} = 4"})
+        lists = {c.get("list_name") for c in choices}
+        if OBS_LIST not in lists:
+            choices += [{"list_name": OBS_LIST, "name": k, "label": _text(k, lang_codes)}
+                        for k in ("white", "dark", "brown", "grey", "red", "green", "blue", "other")]
+        if YESNO not in lists:
+            choices += [{"list_name": YESNO, "name": k, "label": _text(k, lang_codes)} for k in ("yes", "no")]
+    survey += tail
+    if o["pages"]:
+        survey = _pages(survey)
+        if settings:
+            style = str(settings[0].get("style") or "")
+            if "pages" not in style.split():
+                settings[0]["style"] = (style + " pages").strip()
+        else:
+            settings = [{"style": "pages"}]
+    return survey, choices, settings
+
+
+def _pages(survey):
+    """Each top-level group (a section) becomes one page (`field-list`), unless it holds a repeat or another group (Enketo and Collect show a
+    field-list with a nested group or repeat badly). A group that already has an appearance keeps it."""
+    out = [dict(r) for r in survey]
+    i = 0
+    while i < len(out):
+        if _base(out[i].get("type")) == "begin_group":
+            depth, j, nested = 1, i + 1, False
+            while j < len(out) and depth:
+                t = _base(out[j].get("type"))
+                if t in ("begin_group", "begin_repeat"):
+                    depth += 1
+                    nested = True
+                elif t in ("end_group", "end_repeat"):
+                    depth -= 1
+                j += 1
+            if not nested and not out[i].get("appearance"):
+                out[i]["appearance"] = "field-list"
+            i = j
+        else:
+            i += 1
+    return out

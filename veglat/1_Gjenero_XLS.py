@@ -11,6 +11,7 @@ from io import BytesIO
 import questionnaire_ai as qai
 import questionnaire_translate as qtr
 import ubo_ui
+import fieldwork_checks
 
 
 st.set_page_config(layout="centered")
@@ -555,10 +556,11 @@ def generate_qname(qnum, q_index, coding_mode, var_name=None):
     return f"P{q_index}", q_index + 1
 
 def generate_xlsform(input_docx, output_xlsx, coding_mode, data_method=True, selected_questions=None, lines=None,
-                     warnings=None, routing=None):
+                     warnings=None, routing=None, field_checks=None):
     """warnings: optional list that collects problems worth showing to the user (e.g. repeated answer codes).
     routing: optional dict filled with the routing captured by [ask if: ...] / [skip: ...] tags, for the AI filter
-    step and its coverage tests: {"ask_if": {row: text}, "skips": [{source, code, target}], "refs": {id: row}}."""
+    step and its coverage tests: {"ask_if": {row: text}, "skips": [{source, code, target}], "refs": {id: row}}.
+    field_checks: the switches of the hidden fieldwork rows (fieldwork_checks.OPTIONS; all on when None), added to a face-to-face form only."""
     ranking_labels = [
         "Zgjedhja e parë", "Zgjedhja e dytë", "Zgjedhja e tretë",
         "Zgjedhja e katërt", "Zgjedhja e pestë", "Zgjedhja e gjashtë",
@@ -1175,6 +1177,12 @@ def generate_xlsform(input_docx, output_xlsx, coding_mode, data_method=True, sel
     if AUTO_PHONE_OPTION not in excluded:
         add_contact_question("numri_telefonit", "phone", "phone")
 
+    # Hidden rows the platform's fieldwork checks read (owner, 13 Dec 2026): face-to-face forms only, each with its own switch
+    if data_method:
+        survey, choices, settings = fieldwork_checks.add(
+            survey, choices, settings, lang_codes, field_checks,
+            skip={"Anketuesi_ja", "emri_mbiemri", "numri_telefonit", "numri_telefonit_type"})
+
     def localize(rows):
         """Writes per-language texts as label / label::<language> columns, keeping the column order."""
         out = []
@@ -1708,9 +1716,17 @@ if uploaded_file:
         st.session_state["selected_questions"] = selected_questions
 
 
-    # What the form is built from: when it changes after the form was made, the form is out of date
-    form_inputs = (data_collection_method, coding_mode, tuple(selected_questions or ()), "\n".join(lines))
+    field_checks = None
     with ubo_ui.card("Gjenerimi i formularit", step=step + 1):
+        if data_collection_method == "Ballë për ballë":
+            # Owner, 13 Dec 2026: everything the platform's fieldwork checks need, added to every face-to-face form; each can be switched off
+            with st.expander("Rreshtat e fshehur për kontrollin e terrenit (të gjithë të ndezur)"):
+                st.caption("Anketuesi nuk i sheh. Platforma i lexon për të parë ku, kur dhe si u plotësua secila intervistë. "
+                           "Punojnë në Enketo (Android, iPhone, kompjuter) dhe në KoboCollect.")
+                field_checks = {k: st.checkbox(fieldwork_checks.LABELS[k], value=True, key=f"fc_{k}") for k in fieldwork_checks.OPTIONS}
+        # What the form is built from: when it changes after the form was made, the form is out of date
+        form_inputs = (data_collection_method, coding_mode, tuple(selected_questions or ()), "\n".join(lines),
+                       tuple(sorted((field_checks or {}).items())))
         if data_collection_method:
             if st.session_state.get("gen_xlsx_data") and st.session_state.get("gen_form_inputs") != form_inputs:
                 st.warning("Cilësimet, pyetjet e përjashtuara ose pyetësori i formatuar ndryshuan pasi u krijua "
@@ -1733,7 +1749,7 @@ if uploaded_file:
                     try:
                         skipped = generate_xlsform(None, temp_xlsx_path, coding_mode, data_method,
                                                    st.session_state.get("selected_questions", None), lines=lines,
-                                                   warnings=generation_warnings, routing=routing)
+                                                   warnings=generation_warnings, routing=routing, field_checks=field_checks)
                     except Exception as e:
                         error = str(e)
                 # Final translation test on the lines the form was built from
