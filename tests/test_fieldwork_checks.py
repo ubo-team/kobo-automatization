@@ -1,0 +1,130 @@
+"""fieldwork_checks: the hidden rows every face-to-face form gets (owner, 13 Dec 2026). Synthetic forms only."""
+import io
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import fieldwork_checks as FC  # noqa: E402
+
+SKIP = {"Anketuesi_ja", "emri_mbiemri", "numri_telefonit", "numri_telefonit_type"}
+
+
+def form():
+    survey = [{"type": "start", "name": "start"}, {"type": "end", "name": "end"},
+              {"type": "geopoint", "name": "GPS", "label": ["GPS", "GPS"], "required": "true"},
+              {"type": "select_one anketuesit_list", "name": "Anketuesi_ja", "label": ["Anketuesi/ja", "Enumerator"]},
+              {"type": "begin_group", "name": "section_1", "label": ["A", "A"]},
+              {"type": "select_one yn", "name": "A1", "label": ["A1?", "A1?"]},
+              {"type": "integer", "name": "A2", "label": ["A2?", "A2?"]},
+              {"type": "end_group", "name": "section_1_end"},
+              {"type": "begin_group", "name": "section_2", "label": ["B", "B"]},
+              {"type": "select_one yn", "name": "B1", "label": ["B1?", "B1?"]},
+              {"type": "begin_repeat", "name": "repeat_3", "label": ["Members", "Members"]},
+              {"type": "integer", "name": "age", "label": ["Age", "Age"]},
+              {"type": "end_repeat", "name": "repeat_3_end"},
+              {"type": "text", "name": "B2", "label": ["B2?", "B2?"]},
+              {"type": "end_group", "name": "section_2_end"},
+              {"type": "text", "name": "emri_mbiemri", "label": ["Emri", "Name"]}]
+    choices = [{"list_name": "yn", "name": "1", "label": ["Po", "Yes"]}, {"list_name": "yn", "name": "2", "label": ["Jo", "No"]}]
+    return survey, choices, [{"style": "theme-grid no-text-transform"}]
+
+
+def names(survey):
+    return [r["name"] for r in survey]
+
+
+def test_everything_is_on_by_default():
+    s, c, st = FC.add(*form(), lang_codes=("sq", "en"), skip=SKIP)
+    by = {r["name"]: r for r in s}
+    assert by["gps_start"]["type"] == "start-geopoint" and by["deviceid"]["type"] == "deviceid"
+    assert by["audit"]["type"] == "audit" and "track-changes=true" in by["audit"]["parameters"]
+    assert by["t_core_start"]["trigger"] == "${A1}" and by["t_core_start"]["calculation"] == "coalesce(${t_core_start}, now())"
+    assert by["t_core_end"]["trigger"] == "${B2}" and by["t_core_end"]["calculation"] == "now()"
+    assert by["t_section_1_start"]["trigger"] == "${A1}" and by["t_section_1_end"]["trigger"] == "${A2}"
+    assert by["t_section_2_start"]["trigger"] == "${B1}" and by["t_section_2_end"]["trigger"] == "${B2}"
+    assert {k: by[k]["trigger"] for k in ("gps_consent", "gps_mid", "gps_last")} == {"gps_consent": "${A1}", "gps_mid": "${A2}", "gps_last": "${B2}"}
+    assert by["ubo_bc_pick"]["calculation"] == "once(selected-at('A1 B1', int(random() * 2)))"
+    assert by["ubo_pick"]["calculation"] == "once(int(random() * 4) + 1)" and by["ubo_obs_2"]["label"] == ["Çfarë ngjyre ka dera kryesore ose porta?",
+                                                                                                         "What colour is the main door or gate?"]
+    assert st[0]["style"] == "theme-grid no-text-transform pages"
+    assert by["section_1"]["appearance"] == "field-list"
+    assert "appearance" not in by["section_2"], "a section with a repeat is not one page"
+    assert {x["list_name"] for x in c} >= {"ubo_door_colour", "ubo_yes_no"}
+
+
+def test_the_gps_the_interviewer_enters_stays_as_it_was():
+    s, _, _ = FC.add(*form(), lang_codes=("sq", "en"), skip=SKIP)
+    gps = next(r for r in s if r["name"] == "GPS")
+    assert gps == {"type": "geopoint", "name": "GPS", "label": ["GPS", "GPS"], "required": "true"}
+
+
+def test_the_interviewer_and_the_closing_contact_rows_are_never_triggers():
+    s, _, _ = FC.add(*form(), lang_codes=("sq", "en"), skip=SKIP)
+    triggers = {r.get("trigger") for r in s if r.get("trigger")}
+    assert not {"${Anketuesi_ja}", "${emri_mbiemri}", "${age}"} & triggers
+
+
+def test_each_switch_turns_its_rows_off():
+    off = {k: False for k in FC.OPTIONS}
+    s, c, st = FC.add(*form(), lang_codes=("sq", "en"), opts=off, skip=SKIP)
+    assert names(s) == names(form()[0]) and st == form()[2] and len(c) == 2
+    s, _, _ = FC.add(*form(), lang_codes=("sq", "en"), opts={"bg_points": False}, skip=SKIP)
+    assert not {"gps_consent", "gps_mid", "gps_last"} & set(names(s)) and "gps_start" in names(s)
+
+
+def test_a_row_the_form_already_has_is_not_added_twice_and_the_input_is_unchanged():
+    survey, choices, settings = form()
+    survey.insert(2, {"type": "start-geopoint", "name": "my_start"})
+    before = [dict(r) for r in survey]
+    s, _, _ = FC.add(survey, choices, settings, lang_codes=("sq", "en"), skip=SKIP)
+    assert survey == before
+    assert [r["type"] for r in s].count("start-geopoint") == 1
+    s2, c2, st2 = FC.add(s, choices, settings, lang_codes=("sq", "en"), skip=SKIP)
+    assert names(s2) == names(s), "running it twice adds nothing"
+
+
+def test_one_language_and_a_language_without_texts():
+    s, _, _ = FC.add(*form(), lang_codes=("sr",), skip=SKIP)
+    assert next(r for r in s if r["name"] == "ubo_obs_1")["label"] == ["Koliko spratova ima zgrada?"]
+    s, _, _ = FC.add(*form(), lang_codes=("de",), skip=SKIP)
+    assert next(r for r in s if r["name"] == "ubo_obs_1")["label"] == ["Sa kate ka ndërtesa?"], "Albanian when there is no text for the language"
+
+
+def test_a_short_form_gets_no_half_way_point():
+    survey = [{"type": "start", "name": "start"}, {"type": "select_one yn", "name": "q1", "label": ["Q1"]}, {"type": "text", "name": "q2", "label": ["Q2"]}]
+    s, _, _ = FC.add(survey, [], [], skip=SKIP)
+    assert "gps_mid" not in names(s) and "gps_last" in names(s)
+
+
+def test_pyxform_compiles_the_form():
+    pytest.importorskip("pyxform")
+    import pandas as pd
+    from pyxform.xls2xform import convert
+    s, c, st = FC.add(*form(), lang_codes=("sq", "en"), skip=SKIP)
+    cols = {"sq": "Albanian (sq)", "en": "English (en)"}
+
+    def loc(rows):
+        out = []
+        for r in rows:
+            n = {}
+            for k, v in r.items():
+                if k == "label":
+                    for code, x in zip(("sq", "en"), v if isinstance(v, list) else [v, v]):
+                        n["label::%s" % cols[code]] = x
+                else:
+                    n[k] = v
+            out.append(n)
+        return out
+    choices = c + [{"list_name": "anketuesit_list", "name": "1", "label": ["Një", "One"]}]
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as w:
+        pd.DataFrame(loc(s)).to_excel(w, sheet_name="survey", index=False)
+        pd.DataFrame(loc(choices)).to_excel(w, sheet_name="choices", index=False)
+        pd.DataFrame(st).to_excel(w, sheet_name="settings", index=False)
+    buf.seek(0)
+    xml = convert(xlsform=buf, file_type=".xlsx").xform
+    assert 'odk:setgeopoint' in xml and 'ref="/data/gps_mid"' in xml and 'event="odk-instance-first-load"' in xml
+    assert 'ref="/data/t_core_start"' in xml and 'selected-at' in xml and 'odk:track-changes="true"' in xml
+    assert 'class="theme-grid no-text-transform pages"' in xml or 'theme-grid no-text-transform pages' in xml
