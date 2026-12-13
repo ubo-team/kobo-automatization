@@ -20,12 +20,13 @@ Rows (none of them is a question the interviewer answers, except the building fa
   * observe       one of four facts about the building, picked at random once per interview (`once(random())`), that a back-check asks again.
   * backcheck_pick `ubo_bc_pick`: one of the form's closed questions, picked at random once per interview and hidden, for the back-check to ask
                   again; the interviewer cannot know which one.
+  * location_gate the form cannot be sent while location is turned off or refused; a weak signal is allowed (see `_gate`).
   * pages         one page per section (the form's style `pages`, each top-level section a `field-list` page), so a one-page form is no longer
                   filled in any order.
 All of them work in Enketo (Android, iPhone or a computer's browser) and in KoboCollect, except the audit log (KoboCollect only). Pure: no I/O."""
 import re
 
-OPTIONS = ("start_point", "device_id", "bg_points", "stamps", "audit", "observe", "backcheck_pick", "pages")
+OPTIONS = ("start_point", "device_id", "bg_points", "stamps", "audit", "observe", "backcheck_pick", "pages", "location_gate")
 DEFAULTS = {k: True for k in OPTIONS}
 LABELS = {   # what the page shows next to each switch (Albanian, like the rest of the tool)
     "start_point": "Vendndodhja ku hapet formulari (pa pyetje)",
@@ -36,6 +37,7 @@ LABELS = {   # what the page shows next to each switch (Albanian, like the rest 
     "observe": "Një pyetje e rastësishme për ndërtesën (ngjyra e derës, katet…) që e pyet sërish kontrolli",
     "backcheck_pick": "Një pyetje e fshehur e zgjedhur rastësisht që e pyet sërish kontrolli",
     "pages": "Një faqe për çdo seksion",
+    "location_gate": "Formulari nuk dërgohet kur vendndodhja është e fikur ose e ndaluar (sinjali i dobët lejohet)",
 }
 OBS_LIST = "ubo_door_colour"
 TEXT = {
@@ -45,6 +47,24 @@ TEXT = {
     "obs_3": {"sq": "Sa familje jetojnë në këtë hyrje?", "en": "How many households live at this entrance?",
               "sr": "Koliko domaćinstava živi u ovom ulazu?"},
     "obs_4": {"sq": "A ka mur ose gardh përpara?", "en": "Is there a wall or fence at the front?", "sr": "Da li ispred postoji zid ili ograda?"},
+    "loc_warn": {"sq": "Telefoni ende nuk e ka ndarë vendndodhjen. Nëse vendndodhja është e fikur ose nuk lejohet për këtë formular, ndizeni "
+                       "tani: formulari nuk mund të dërgohet pa të. Sinjali i dobët nuk është problem.",
+                 "en": "The phone has not shared its location yet. If location is turned off or not allowed for this form, turn it on now: the "
+                       "form cannot be sent without it. A weak signal is fine.",
+                 "sr": "Telefon još nije podelio lokaciju. Ako je lokacija isključena ili nije dozvoljena za ovaj upitnik, uključite je sada: upitnik "
+                       "se ne može poslati bez nje. Slab signal nije problem."},
+    "gate": {"sq": "Kontrolli i vendndodhjes: shënojeni për të përfunduar.", "en": "Location check: tick to finish.",
+             "sr": "Provera lokacije: označite da završite."},
+    "gate_on": {"sq": "Vendndodhja është e ndezur", "en": "Location is on", "sr": "Lokacija je uključena"},
+    "gate_msg": {"sq": "Vendndodhja është e fikur ose nuk lejohet për këtë formular. Ndizeni dhe lejojeni (në shfletues: ikona e drynit pranë "
+                       "adresës; në KoboCollect: cilësimi i vendndodhjes së telefonit), pastaj hiqeni dhe shënojeni sërish dhe dërgojeni. Formulari nuk "
+                       "mund të dërgohet pa të. Nëse vendndodhja është tashmë e ndezur, dilni jashtë ose afër dritares dhe shënojeni sërish.",
+                 "en": "Location is turned off or not allowed for this form. Turn it on and allow it (in the browser: the lock icon next to the "
+                       "address; in KoboCollect: the phone's location setting), then untick and tick again and send. The form cannot be sent without "
+                       "it. If location is already on, step outside or near a window and tick again.",
+                 "sr": "Lokacija je isključena ili nije dozvoljena za ovaj upitnik. Uključite je i dozvolite (u pregledaču: ikona katanca pored "
+                       "adrese; u KoboCollect-u: podešavanje lokacije telefona), zatim poništite i ponovo označite i pošaljite. Upitnik se ne može "
+                       "poslati bez nje. Ako je lokacija već uključena, izađite napolje ili priđite prozoru i ponovo označite."},
     "yes": {"sq": "Po", "en": "Yes", "sr": "Da"}, "no": {"sq": "Jo", "en": "No", "sr": "Ne"},
     "white": {"sq": "E bardhë", "en": "White", "sr": "Bela"}, "dark": {"sq": "E zezë ose e errët", "en": "Black or dark", "sr": "Crna ili tamna"},
     "brown": {"sq": "Kafe ose dru", "en": "Brown or wood", "sr": "Braon ili drvo"}, "grey": {"sq": "Gri ose metal", "en": "Grey or metal", "sr": "Siva ili metal"},
@@ -52,6 +72,8 @@ TEXT = {
     "blue": {"sq": "E kaltër", "en": "Blue", "sr": "Plava"}, "other": {"sq": "Tjetër", "en": "Other", "sr": "Drugo"},
 }
 YESNO = "ubo_yes_no"
+GATE_LIST = "ubo_loc_on"
+POINTS = ("gps_consent", "gps_mid", "gps_last")      # with the opened point and the one taken at the tick: what the location gate reads
 META_TYPES = {"start", "end", "today", "deviceid", "username", "start-geopoint", "background-geopoint", "audit", "note", "calculate", "hidden",
               "background-audio"}
 CLOSED_RX = re.compile(r"^select_one\b")
@@ -169,6 +191,8 @@ def add(survey, choices, settings, lang_codes=("sq",), opts=None, skip=()):
         if YESNO not in lists:
             choices += [{"list_name": YESNO, "name": k, "label": _text(k, lang_codes)} for k in ("yes", "no")]
     survey += tail
+    if o["location_gate"] and "gps_gate" not in taken:
+        survey, choices = _gate(survey, choices, lang_codes, qs)
     if o["pages"]:
         survey = _pages(survey)
         if settings:
@@ -178,6 +202,33 @@ def add(survey, choices, settings, lang_codes=("sq",), opts=None, skip=()):
         else:
             settings = [{"style": "pages"}]
     return survey, choices, settings
+
+
+def _gate(survey, choices, lang_codes, qs):
+    """The location gate (as the platform's D-FORM-LOCATION-GATE-1; owner, 13 Dec 2026: "i dont want it when gps doesnt work, i want it when it's
+    turned off, the form not to work"): a required last tick that cannot be sent unless one of the points the form took by itself holds a
+    position, one more point taken at the tick, and a warning after the first question while none has arrived. Neither Enketo nor KoboCollect
+    tells the form WHY a reading failed (Enketo writes an empty value on any error and waits with no time limit; Collect tries about 20 seconds),
+    so "off or refused" is told from "weak signal" by the number of tries: off or refused leaves every try empty; with location on, one of the
+    tries spread over the interview gets a reading (the phone falls back to Wi-Fi and mobile masts). The tick is a box, not Enketo's acknowledge
+    (a radio button that cannot be unticked), so the interviewer can turn location on and tick again."""
+    start = next((str(r.get("name")) for r in survey if _base(r.get("type")) == "start-geopoint" and r.get("name")), None)
+    names = {str(r.get("name") or "") for r in survey}
+    if not start:
+        return survey, choices
+    have = [start] + [p for p in POINTS if p in names]
+    survey = survey + [
+        {"type": "background-geopoint", "name": "gps_gate_pt", "trigger": "${gps_gate}"},
+        {"type": "select_multiple %s" % GATE_LIST, "name": "gps_gate", "label": _text("gate", lang_codes), "required": "true",
+         "constraint": " or ".join("${%s} != ''" % p for p in have + ["gps_gate_pt"]), "constraint_message": _text("gate_msg", lang_codes)}]
+    if GATE_LIST not in {c.get("list_name") for c in choices}:
+        choices = choices + [{"list_name": GATE_LIST, "name": "on", "label": _text("gate_on", lang_codes)}]
+    if qs and "ubo_loc_warn" not in names:          # a live warning after the first question: gone as soon as one point arrives; never blocks
+        at = next(i for i, r in enumerate(survey) if str(r.get("name") or "") == qs[0]) + 1
+        early = [start] + (["gps_consent"] if "gps_consent" in names else [])
+        survey.insert(at, {"type": "note", "name": "ubo_loc_warn", "label": _text("loc_warn", lang_codes),
+                           "relevant": " and ".join("${%s} = ''" % p for p in early)})
+    return survey, choices
 
 
 def _pages(survey):

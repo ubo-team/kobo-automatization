@@ -110,9 +110,9 @@ def test_pyxform_compiles_the_form():
         for r in rows:
             n = {}
             for k, v in r.items():
-                if k == "label":
+                if k in ("label", "constraint_message"):
                     for code, x in zip(("sq", "en"), v if isinstance(v, list) else [v, v]):
-                        n["label::%s" % cols[code]] = x
+                        n["%s::%s" % (k, cols[code])] = x
                 else:
                     n[k] = v
             out.append(n)
@@ -128,3 +128,26 @@ def test_pyxform_compiles_the_form():
     assert 'odk:setgeopoint' in xml and 'ref="/data/gps_mid"' in xml and 'event="odk-instance-first-load"' in xml
     assert 'ref="/data/t_core_start"' in xml and 'selected-at' in xml and 'odk:track-changes="true"' in xml
     assert 'class="theme-grid no-text-transform pages"' in xml or 'theme-grid no-text-transform pages' in xml
+    assert '<odk:setgeopoint ref="/data/gps_gate_pt" event="xforms-value-changed"/>' in xml and 'nodeset="/data/gps_gate"' in xml
+
+
+def test_the_location_gate_blocks_only_when_no_point_the_form_took_holds_a_position():
+    """Owner, 13 Dec 2026: "i dont want it when gps doesnt work, i want it when it's turned off, the form not to work"."""
+    s, c, _ = FC.add(*form(), lang_codes=("sq", "en"), skip=SKIP)
+    by = {r["name"]: r for r in s}
+    gate = by["gps_gate"]
+    assert s[-1]["name"] == "gps_gate" and gate["type"] == "select_multiple ubo_loc_on" and gate["required"] == "true"
+    assert gate["constraint"] == "${gps_start} != '' or ${gps_consent} != '' or ${gps_mid} != '' or ${gps_last} != '' or ${gps_gate_pt} != ''"
+    assert by["gps_gate_pt"] == {"type": "background-geopoint", "name": "gps_gate_pt", "trigger": "${gps_gate}"}
+    assert gate["constraint_message"][0].startswith("Vendndodhja është e fikur") and "step outside" in gate["constraint_message"][1]
+    assert [x["name"] for x in c if x["list_name"] == "ubo_loc_on"] == ["on"]
+    order = names(s)
+    assert order.index("ubo_loc_warn") == order.index("A1") + 1
+    assert by["ubo_loc_warn"]["relevant"] == "${gps_start} = '' and ${gps_consent} = ''" and "constraint" not in by["ubo_loc_warn"]
+
+
+def test_the_location_gate_has_its_own_switch_and_needs_the_opened_point():
+    s, _, _ = FC.add(*form(), lang_codes=("sq", "en"), opts={"location_gate": False}, skip=SKIP)
+    assert not {"gps_gate", "gps_gate_pt", "ubo_loc_warn"} & set(names(s))
+    s, _, _ = FC.add(*form(), lang_codes=("sq", "en"), opts={"start_point": False, "bg_points": False}, skip=SKIP)
+    assert "gps_gate" not in names(s), "no point the form takes by itself at the start: nothing to read"
