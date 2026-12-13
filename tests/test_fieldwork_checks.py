@@ -128,7 +128,7 @@ def test_pyxform_compiles_the_form():
     assert 'odk:setgeopoint' in xml and 'ref="/data/gps_mid"' in xml and 'event="odk-instance-first-load"' in xml
     assert 'ref="/data/t_core_start"' in xml and 'selected-at' in xml and 'odk:track-changes="true"' in xml
     assert 'class="theme-grid no-text-transform pages"' in xml or 'theme-grid no-text-transform pages' in xml
-    assert '<odk:setgeopoint ref="/data/gps_gate_pt" event="xforms-value-changed"/>' in xml and 'nodeset="/data/gps_gate"' in xml
+    assert '<odk:setgeopoint ref="/data/gps_gate_pt" event="xforms-value-changed"/>' in xml and 'nodeset="/data/ubo_loc_end/gps_gate"' in xml
 
 
 def test_the_location_gate_blocks_only_when_no_point_the_form_took_holds_a_position():
@@ -136,8 +136,8 @@ def test_the_location_gate_blocks_only_when_no_point_the_form_took_holds_a_posit
     s, c, _ = FC.add(*form(), lang_codes=("sq", "en"), skip=SKIP)
     by = {r["name"]: r for r in s}
     gate = by["gps_gate"]
-    assert s[-1]["name"] == "gps_gate" and gate["type"] == "select_multiple ubo_loc_on" and gate["required"] == "true"
-    assert gate["constraint"] == ("${gps_start} != '' or ${gps_consent} != '' or ${gps_mid} != '' or ${gps_last} != '' or ${gps_gate_pt} != '' or "
+    assert names(s)[-5:] == ["ubo_loc_end", "gps_gate", "gps_gate_wait", "gps_gate_ok", "ubo_loc_end"] and gate["type"] == "select_multiple ubo_loc_on" and gate["required"] == "true"
+    assert gate["constraint"] == ("not(starts-with(${deviceid}, 'collect:')) or ${gps_start} != '' or ${gps_consent} != '' or ${gps_mid} != '' or ${gps_last} != '' or ${gps_gate_pt} != '' or "
                                   "(${gps_gate_t} != '' and decimal-date-time(now()) - decimal-date-time(${gps_gate_t}) > 120 div 86400)")
     assert by["gps_gate_t"] == {"type": "calculate", "name": "gps_gate_t", "calculation": "coalesce(${gps_gate_t}, now())", "trigger": "${gps_gate}"}
     assert "Two minutes after the first tick" in gate["constraint_message"][1]
@@ -163,8 +163,30 @@ def test_the_form_opens_with_the_location_box():
     order = names(s)
     box = s[order.index("gps_open")]
     assert order.index("gps_open_pt") < order.index("gps_open") < order.index("GPS")
-    assert box["constraint"] == ("${gps_start} != '' or ${gps_open_pt} != '' or "
+    assert box["constraint"] == ("not(starts-with(${deviceid}, 'collect:')) or ${gps_start} != '' or ${gps_open_pt} != '' or "
                                  "decimal-date-time(now()) - decimal-date-time(${start}) > 120 div 86400")
     assert box["label"][0].startswith("Për të plotësuar") and "two minutes" in box["constraint_message"][1]
     s, _, _ = FC.add(*form(), lang_codes=("sq", "en"), opts={"location_gate": False}, skip=SKIP)
     assert "gps_open" not in names(s)
+
+
+def test_a_web_form_blocks_on_the_looking_note_so_a_phone_with_location_on_never_sees_location_is_off():
+    """Owner's real-phone test, 13 Dec 2026 ("Even though location is on" / "But i can proceed"): Enketo checks a box at the tick, before the
+    location arrives, and not again until Next; the block sits on a note shown only while no point has arrived. KoboCollect keeps it on the box."""
+    s, _, _ = FC.add(*form(), lang_codes=("sq", "en"), skip=SKIP)
+    by = {r["name"]: r for r in s if r["type"] != "end_group"}
+    for box, points in (("gps_open", "(${gps_start} != '' or ${gps_open_pt} != '')"),
+                        ("gps_gate", "(${gps_start} != '' or ${gps_consent} != '' or ${gps_mid} != '' or ${gps_last} != '' or ${gps_gate_pt} != '')")):
+        look, found = by[box + "_wait"], by[box + "_ok"]
+        assert look["type"] == found["type"] == "note" and look["calculation"] == "'…'"
+        assert look["relevant"] == "${%s} != '' and not%s" % (box, points) and found["relevant"] == "${%s} != '' and %s" % (box, points)
+        assert look["constraint"] == "starts-with(${deviceid}, 'collect:') or " + by[box]["constraint"].split(" or ", 1)[1]
+        assert look["label"][1].startswith("Looking for the location") and found["label"][0] == "Vendndodhja u gjet. Mund të vazhdoni."
+    assert by["ubo_loc_open"]["appearance"] == by["ubo_loc_end"]["appearance"] == "field-list"
+    assert not any(n.startswith("t_ubo_loc") for n in names(s)), "the boxes' screens get no section time stamps"
+
+
+def test_the_gate_adds_a_device_id_when_the_form_has_none():
+    s, _, _ = FC.add(*form(), lang_codes=("sq", "en"), opts={"device_id": False}, skip=SKIP)
+    assert [r["name"] for r in s if r["type"] == "deviceid"] == ["deviceid"]
+    assert next(r for r in s if r["name"] == "gps_gate")["constraint"].startswith("not(starts-with(${deviceid}, 'collect:'))")
