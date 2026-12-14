@@ -33,7 +33,7 @@ LABELS = {   # what the page shows next to each switch (Albanian, like the rest 
     "device_id": "ID e pajisjes",
     "bg_points": "GPS në sfond 3 herë gjatë intervistës (te pyetja e parë, në mes dhe në fund); GPS-i që shënon anketuesi mbetet, për krahasim",
     "stamps": "Shenja kohe të fshehura për çdo seksion (fillimi i vërtetë, koha e çdo seksioni, pritjet)",
-    "audit": "Regjistri i auditimit me ndryshimet dhe vendndodhjet (vetëm KoboCollect; Enketo e injoron)",
+    "audit": "Regjistri i auditimit me ndryshimet, vendndodhjet, kush e përdor telefonin dhe arsyen e çdo ndryshimi pas përfundimit (vetëm KoboCollect; Enketo e injoron)",
     "observe": "Një pyetje e rastësishme për ndërtesën (ngjyra e derës, katet…) që e pyet sërish kontrolli",
     "backcheck_pick": "Një pyetje e fshehur e zgjedhur rastësisht që e pyet sërish kontrolli",
     "pages": "Një faqe për çdo seksion",
@@ -98,7 +98,11 @@ POINTS = ("gps_consent", "gps_mid", "gps_last")      # with the opened point and
 META_TYPES = {"start", "end", "today", "deviceid", "username", "start-geopoint", "background-geopoint", "audit", "note", "calculate", "hidden",
               "background-audio"}
 CLOSED_RX = re.compile(r"^select_one\b")
-AUDIT_PARAMETERS = "location-priority=balanced location-min-interval=60 location-max-age=120 track-changes=true"
+# Same as the platform (D-FORM-AUDIT-WHO-1, 14 Dec 2026): KoboCollect also asks who is using the phone when the form opens (identify-user: each
+# event of the log carries that name, so one phone under two names shows inside one interview) and asks for a reason before a finished interview is
+# changed (track-changes-reasons=on-form-edit). docs.getodk.org/form-audit-log
+AUDIT_PARAMETERS = ("location-priority=balanced location-min-interval=60 location-max-age=120 track-changes=true identify-user=true "
+                    "track-changes-reasons=on-form-edit")
 
 
 def options(raw=None):

@@ -40,6 +40,7 @@ def test_everything_is_on_by_default():
     by = {r["name"]: r for r in s}
     assert by["gps_start"]["type"] == "start-geopoint" and by["deviceid"]["type"] == "deviceid"
     assert by["audit"]["type"] == "audit" and "track-changes=true" in by["audit"]["parameters"]
+    assert "identify-user=true" in by["audit"]["parameters"] and "track-changes-reasons=on-form-edit" in by["audit"]["parameters"]
     assert by["t_core_start"]["trigger"] == "${A1}" and by["t_core_start"]["calculation"] == "coalesce(${t_core_start}, now())"
     assert by["t_core_end"]["trigger"] == "${B2}" and by["t_core_end"]["calculation"] == "now()"
     assert by["t_section_1_start"]["trigger"] == "${A1}" and by["t_section_1_end"]["trigger"] == "${A2}"
