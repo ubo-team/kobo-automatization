@@ -53,6 +53,7 @@ CATEGORIZE_WORKERS = 4   # parallel requests to Claude
 CATEGORY_EFFORT = "low"  # reading a form and picking categories needs little reasoning
 CHECKPOINT = 20          # categorized forms between two saves of the catalog
 CELL_LIMIT = 49000       # Google Sheets holds at most 50 000 characters in a cell
+KOBO_FAIL_SHARE = 0.01   # the monthly update counts as failed only when more Kobo forms than this share fail
 
 # Fieldwork questions about the interviewer (name, code, ID; the options are the team's names): not study
 # questions, so they stay out of the bank. "ANKETUESI: SHËNO GJININË" is a real question and stays.
@@ -858,5 +859,9 @@ if __name__ == "__main__":
               f" | dështuan nga Kobo: {len(result['failed'])} | gabime Agjenti AI: {len(result['errors'])}")
     else:
         print("\n", json.dumps(result, ensure_ascii=False, indent=2))
-    if result["failed"] or result["errors"] or result["panel_failed"]:
+    # A few Kobo forms that fail (a broken or deleted form, a busy server) stay in the bank as they were and are
+    # tried again next time: the run fails only when more than KOBO_FAIL_SHARE of them did
+    kobo_fetched = sum(result["accounts"].values())
+    too_many_failed = len(result["failed"]) > KOBO_FAIL_SHARE * (kobo_fetched + len(result["failed"]))
+    if too_many_failed or result["errors"] or result["panel_failed"]:
         sys.exit(1)
