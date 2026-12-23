@@ -676,8 +676,12 @@ def _cached_loader():
     return cached_bank, cached_last_sync
 
 
-# load_bank / last_sync for the pages, kept for a day and shared by them (.clear() after a sync)
-cached_bank, cached_last_sync = _cached_loader()
+# load_bank / last_sync for the pages, kept for a day and shared by them (.clear() after a sync). The monthly
+# GitHub Action runs without Streamlit and uses neither.
+try:
+    cached_bank, cached_last_sync = _cached_loader()
+except ImportError:
+    cached_bank = cached_last_sync = None
 
 
 def last_sync(secrets):
